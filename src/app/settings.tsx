@@ -82,9 +82,13 @@ export default function SettingsScreen() {
                 {doseTimes.length > 1 ? (
                   <Pressable
                     accessibilityRole="button"
+                    accessibilityLabel={`Usuń dawkę ${savedDoseTime}`}
                     onPress={() => removeDoseTime(savedDoseTime)}
-                    style={({ pressed }) => [styles.removeButton, { opacity: pressed ? 0.65 : 1 }]}> 
-                    <SymbolView name="trash" tintColor={theme.danger} size={18} />
+                    style={({ pressed }) => [
+                      styles.removeButton,
+                      { backgroundColor: theme.dangerContainer, opacity: pressed ? 0.65 : 1 },
+                    ]}> 
+                    <Text style={[styles.removeButtonText, { color: theme.onDangerContainer }]}>Usuń</Text>
                   </Pressable>
                 ) : null}
               </View>
@@ -244,10 +248,17 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   removeButton: {
-    width: 44,
+    minWidth: 68,
     height: 44,
+    borderRadius: 8,
+    paddingHorizontal: Spacing.two,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  removeButtonText: {
+    fontSize: 13,
+    lineHeight: 18,
+    fontWeight: '700',
   },
   pickerGrid: {
     flexDirection: 'row',
