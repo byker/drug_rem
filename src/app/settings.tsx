@@ -5,7 +5,7 @@ import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
-import { createDefaultSettings, normalizeDoseTime, parseDoseTime } from '@/domain/medication';
+import { createDefaultSettings, normalizeDoseTime, normalizeDoseTimes, parseDoseTime } from '@/domain/medication';
 import { useMedication } from '@/hooks/use-medication';
 import { useTheme } from '@/hooks/use-theme';
 
@@ -13,10 +13,11 @@ export default function SettingsScreen() {
   const theme = useTheme();
   const router = useRouter();
   const safeAreaInsets = useSafeAreaInsets();
-  const { isLoading, settings, saveDoseTime } = useMedication();
+  const { isLoading, settings, saveDoseTimes } = useMedication();
   const activeSettings = settings ?? createDefaultSettings();
+  const doseTimes = activeSettings.doseTimes.length > 0 ? activeSettings.doseTimes : ['08:00'];
   const [draftDoseTime, setDraftDoseTime] = useState<string | null>(null);
-  const doseTime = draftDoseTime ?? activeSettings.doseTime;
+  const doseTime = draftDoseTime ?? getNextSuggestedDoseTime(doseTimes);
   const { hours, minutes } = parseDoseTime(doseTime);
 
   if (isLoading) {
@@ -28,9 +29,15 @@ export default function SettingsScreen() {
   }
 
   async function handleSave() {
-    await saveDoseTime(doseTime);
+    await saveDoseTimes([...doseTimes, doseTime]);
     setDraftDoseTime(null);
     router.navigate('/');
+  }
+
+  async function removeDoseTime(doseTimeToRemove: string) {
+    const nextDoseTimes = doseTimes.filter((savedDoseTime) => savedDoseTime !== doseTimeToRemove);
+
+    await saveDoseTimes(nextDoseTimes);
   }
 
   function changeHours(nextHours: number) {
@@ -65,6 +72,25 @@ export default function SettingsScreen() {
           <Text style={[styles.currentTime, { color: theme.text }]}>{doseTime}</Text>
           <Text style={[styles.description, { color: theme.textSecondary }]}>Codzienna dawka będzie sprawdzana lokalnie na tym urządzeniu.</Text>
 
+          <View style={styles.savedTimesList}>
+            {doseTimes.map((savedDoseTime) => (
+              <View key={savedDoseTime} style={[styles.savedTimeRow, { borderColor: theme.border }]}> 
+                <View>
+                  <Text style={[styles.savedTimeLabel, { color: theme.textSecondary }]}>Dawka</Text>
+                  <Text style={[styles.savedTimeValue, { color: theme.text }]}>{savedDoseTime}</Text>
+                </View>
+                {doseTimes.length > 1 ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => removeDoseTime(savedDoseTime)}
+                    style={({ pressed }) => [styles.removeButton, { opacity: pressed ? 0.65 : 1 }]}> 
+                    <SymbolView name="trash" tintColor={theme.danger} size={18} />
+                  </Pressable>
+                ) : null}
+              </View>
+            ))}
+          </View>
+
           <View style={styles.pickerGrid}>
             <TimeColumn
               label="Godzina"
@@ -87,12 +113,19 @@ export default function SettingsScreen() {
               styles.primaryButton,
               { backgroundColor: theme.primary, opacity: pressed ? 0.78 : 1 },
             ]}>
-            <Text style={[styles.primaryButtonText, { color: theme.onPrimary }]}>Zapisz godzinę</Text>
+            <Text style={[styles.primaryButtonText, { color: theme.onPrimary }]}>Dodaj dawkę</Text>
           </Pressable>
         </View>
       </SafeAreaView>
     </ScrollView>
   );
+}
+
+function getNextSuggestedDoseTime(doseTimes: string[]) {
+  const lastDoseTime = normalizeDoseTimes(doseTimes).at(-1) ?? '08:00';
+  const { hours, minutes } = parseDoseTime(lastDoseTime);
+
+  return normalizeDoseTime(hours + 8, minutes);
 }
 
 type TimeColumnProps = {
@@ -184,6 +217,37 @@ const styles = StyleSheet.create({
     fontSize: 17,
     lineHeight: 24,
     textAlign: 'center',
+  },
+  savedTimesList: {
+    alignSelf: 'stretch',
+    gap: Spacing.two,
+  },
+  savedTimeRow: {
+    minHeight: 60,
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: Spacing.two,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  savedTimeLabel: {
+    fontSize: 11,
+    lineHeight: 16,
+    fontWeight: '700',
+    textTransform: 'uppercase',
+  },
+  savedTimeValue: {
+    fontSize: 22,
+    lineHeight: 28,
+    fontWeight: '700',
+  },
+  removeButton: {
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   pickerGrid: {
     flexDirection: 'row',

@@ -1,8 +1,12 @@
 export type DoseStatus = 'onTime' | 'late' | 'missed';
 
 export type MedicationSettings = {
-  doseTime: string;
+  doseTimes: string[];
   configuredAt: string;
+};
+
+type StoredMedicationSettings = MedicationSettings & {
+  doseTime?: string;
 };
 
 export type DoseRecord = {
@@ -31,9 +35,39 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 export function createDefaultSettings(now = new Date()): MedicationSettings {
   return {
-    doseTime: '08:00',
+    doseTimes: ['08:00'],
     configuredAt: now.toISOString(),
   };
+}
+
+export function normalizeMedicationSettings(
+  settings: StoredMedicationSettings | null,
+  now = new Date()
+): MedicationSettings | null {
+  if (!settings) {
+    return null;
+  }
+
+  const doseTimes = normalizeDoseTimes(settings.doseTimes ?? (settings.doseTime ? [settings.doseTime] : []));
+
+  if (doseTimes.length === 0) {
+    return null;
+  }
+
+  return {
+    configuredAt: settings.configuredAt ?? now.toISOString(),
+    doseTimes,
+  };
+}
+
+export function normalizeDoseTimes(doseTimes: string[]) {
+  const normalizedDoseTimes = doseTimes.map((doseTime) => {
+    const { hours, minutes } = parseDoseTime(doseTime);
+
+    return normalizeDoseTime(hours, minutes);
+  });
+
+  return Array.from(new Set(normalizedDoseTimes)).sort();
 }
 
 export function normalizeDoseTime(hours: number, minutes: number) {
@@ -53,22 +87,19 @@ export function parseDoseTime(doseTime: string) {
 }
 
 export function getTodayScheduledDose(settings: MedicationSettings, now = new Date()) {
-  return getScheduledDoseForDate(settings, now);
+  return getCurrentActiveDose(settings, now) ?? getFirstScheduledDose(settings);
 }
 
 export function getNextScheduledDose(settings: MedicationSettings, now = new Date()) {
   const firstScheduledDose = getFirstScheduledDose(settings);
-  const todayScheduledDose = getTodayScheduledDose(settings, now);
 
-  if (todayScheduledDose.getTime() < firstScheduledDose.getTime()) {
+  if (!firstScheduledDose || now.getTime() < firstScheduledDose.getTime()) {
     return firstScheduledDose;
   }
 
-  if (now.getTime() < todayScheduledDose.getTime()) {
-    return todayScheduledDose;
-  }
-
-  return addDays(todayScheduledDose, 1);
+  return getScheduledDosesAround(settings, now, 2).find(
+    (scheduledAt) => scheduledAt.getTime() > now.getTime()
+  ) ?? firstScheduledDose;
 }
 
 export function getCurrentDoseStatus(
@@ -82,6 +113,10 @@ export function getCurrentDoseStatus(
 
   const firstScheduledDose = getFirstScheduledDose(settings);
 
+  if (!firstScheduledDose) {
+    return { kind: 'unconfigured' };
+  }
+
   if (now.getTime() < firstScheduledDose.getTime()) {
     return {
       kind: 'upcoming',
@@ -90,41 +125,39 @@ export function getCurrentDoseStatus(
     };
   }
 
-  const todayScheduledDose = getTodayScheduledDose(settings, now);
+  const activeScheduledDose = getCurrentActiveDose(settings, now);
 
-  if (todayScheduledDose.getTime() < firstScheduledDose.getTime()) {
+  if (!activeScheduledDose) {
+    const nextScheduledDose = getNextScheduledDose(settings, now);
+
+    if (!nextScheduledDose) {
+      return { kind: 'unconfigured' };
+    }
+
     return {
       kind: 'upcoming',
-      scheduledAt: firstScheduledDose,
-      remainingMs: firstScheduledDose.getTime() - now.getTime(),
+      scheduledAt: nextScheduledDose,
+      remainingMs: nextScheduledDose.getTime() - now.getTime(),
     };
   }
 
-  const todayRecord = findRecordForScheduledAt(records, todayScheduledDose);
+  const activeRecord = findRecordForScheduledAt(records, activeScheduledDose);
 
-  if (todayRecord?.status === 'missed') {
-    return { kind: 'missed', record: todayRecord };
+  if (activeRecord?.status === 'missed') {
+    return { kind: 'missed', record: activeRecord };
   }
 
-  if (todayRecord) {
-    return { kind: 'taken', record: todayRecord };
+  if (activeRecord) {
+    return { kind: 'taken', record: activeRecord };
   }
 
-  if (now.getTime() < todayScheduledDose.getTime()) {
-    return {
-      kind: 'upcoming',
-      scheduledAt: todayScheduledDose,
-      remainingMs: todayScheduledDose.getTime() - now.getTime(),
-    };
+  const minutesSinceScheduled = Math.floor((now.getTime() - activeScheduledDose.getTime()) / 60000);
+
+  if (now.getTime() - activeScheduledDose.getTime() <= ONE_HOUR_MS) {
+    return { kind: 'due', scheduledAt: activeScheduledDose, minutesSinceScheduled };
   }
 
-  const minutesSinceScheduled = Math.floor((now.getTime() - todayScheduledDose.getTime()) / 60000);
-
-  if (now.getTime() - todayScheduledDose.getTime() <= ONE_HOUR_MS) {
-    return { kind: 'due', scheduledAt: todayScheduledDose, minutesSinceScheduled };
-  }
-
-  return { kind: 'late', scheduledAt: todayScheduledDose, minutesSinceScheduled };
+  return { kind: 'late', scheduledAt: activeScheduledDose, minutesSinceScheduled };
 }
 
 export function markDoseAsTaken(
@@ -132,13 +165,9 @@ export function markDoseAsTaken(
   records: DoseRecord[],
   now = new Date()
 ) {
-  const firstScheduledDose = getFirstScheduledDose(settings);
-  const todayScheduledDose = getTodayScheduledDose(settings, now);
-  const scheduledAt = todayScheduledDose.getTime() < firstScheduledDose.getTime()
-    ? firstScheduledDose
-    : todayScheduledDose;
+  const scheduledAt = getCurrentActiveDose(settings, now);
 
-  if (now.getTime() < scheduledAt.getTime()) {
+  if (!scheduledAt || now.getTime() < scheduledAt.getTime()) {
     return records;
   }
 
@@ -166,16 +195,13 @@ export function markMissedDoses(
 ) {
   const nextRecords = [...records];
   const firstScheduledDose = getFirstScheduledDose(settings);
-  const todayScheduledDose = getTodayScheduledDose(settings, now);
-  const currentActiveDose = now.getTime() >= todayScheduledDose.getTime()
-    ? todayScheduledDose
-    : addDays(todayScheduledDose, -1);
+  const currentActiveDose = getCurrentActiveDose(settings, now);
 
-  for (
-    let scheduledAt = new Date(firstScheduledDose);
-    scheduledAt.getTime() < currentActiveDose.getTime();
-    scheduledAt = addDays(scheduledAt, 1)
-  ) {
+  if (!firstScheduledDose || !currentActiveDose) {
+    return sortRecords(nextRecords);
+  }
+
+  for (const scheduledAt of getScheduledDosesBetween(settings, firstScheduledDose, currentActiveDose)) {
     if (!findRecordForScheduledAt(nextRecords, scheduledAt)) {
       nextRecords.push({
         id: getDoseId(scheduledAt),
@@ -233,22 +259,57 @@ export function getStatusLabel(status: DoseStatus) {
 
 function getFirstScheduledDose(settings: MedicationSettings) {
   const configuredAt = new Date(settings.configuredAt);
-  const configuredDateDose = getScheduledDoseForDate(settings, configuredAt);
+  const scheduledDoses = getScheduledDosesAround(settings, configuredAt, 2);
 
-  if (configuredDateDose.getTime() < configuredAt.getTime()) {
-    return addDays(configuredDateDose, 1);
-  }
-
-  return configuredDateDose;
+  return scheduledDoses.find((scheduledAt) => scheduledAt.getTime() >= configuredAt.getTime()) ?? null;
 }
 
-function getScheduledDoseForDate(settings: MedicationSettings, date: Date) {
-  const { hours, minutes } = parseDoseTime(settings.doseTime);
-  const scheduledAt = new Date(date);
+function getCurrentActiveDose(settings: MedicationSettings, now: Date) {
+  const firstScheduledDose = getFirstScheduledDose(settings);
 
-  scheduledAt.setHours(hours, minutes, 0, 0);
+  if (!firstScheduledDose || now.getTime() < firstScheduledDose.getTime()) {
+    return null;
+  }
 
-  return scheduledAt;
+  return getScheduledDosesAround(settings, now, 2)
+    .filter((scheduledAt) => scheduledAt.getTime() <= now.getTime())
+    .at(-1) ?? null;
+}
+
+function getScheduledDosesForDate(settings: MedicationSettings, date: Date) {
+  return normalizeDoseTimes(settings.doseTimes).map((doseTime) => {
+    const { hours, minutes } = parseDoseTime(doseTime);
+    const scheduledAt = new Date(date);
+
+    scheduledAt.setHours(hours, minutes, 0, 0);
+
+    return scheduledAt;
+  });
+}
+
+function getScheduledDosesAround(settings: MedicationSettings, date: Date, daysAround: number) {
+  const scheduledDoses: Date[] = [];
+
+  for (let offset = -daysAround; offset <= daysAround; offset += 1) {
+    scheduledDoses.push(...getScheduledDosesForDate(settings, addDays(date, offset)));
+  }
+
+  return scheduledDoses.sort((left, right) => left.getTime() - right.getTime());
+}
+
+function getScheduledDosesBetween(settings: MedicationSettings, start: Date, end: Date) {
+  const scheduledDoses: Date[] = [];
+
+  for (let date = startOfDay(start); date.getTime() <= end.getTime(); date = addDays(date, 1)) {
+    scheduledDoses.push(...getScheduledDosesForDate(settings, date));
+  }
+
+  return scheduledDoses
+    .filter(
+      (scheduledAt) =>
+        scheduledAt.getTime() >= start.getTime() && scheduledAt.getTime() < end.getTime()
+    )
+    .sort((left, right) => left.getTime() - right.getTime());
 }
 
 function findRecordForScheduledAt(records: DoseRecord[], scheduledAt: Date) {
@@ -261,8 +322,18 @@ function getDoseId(scheduledAt: Date) {
   const year = scheduledAt.getFullYear();
   const month = String(scheduledAt.getMonth() + 1).padStart(2, '0');
   const day = String(scheduledAt.getDate()).padStart(2, '0');
+  const hours = String(scheduledAt.getHours()).padStart(2, '0');
+  const minutes = String(scheduledAt.getMinutes()).padStart(2, '0');
 
-  return `${year}-${month}-${day}`;
+  return `${year}-${month}-${day}-${hours}:${minutes}`;
+}
+
+function startOfDay(date: Date) {
+  const nextDate = new Date(date);
+
+  nextDate.setHours(0, 0, 0, 0);
+
+  return nextDate;
 }
 
 function addDays(date: Date, days: number) {

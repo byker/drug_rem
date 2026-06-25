@@ -48,8 +48,8 @@ export default function HomeScreen() {
 
           {settings ? (
             <View style={[styles.scheduleRow, { borderColor: theme.border }]}> 
-              <Text style={[styles.scheduleLabel, { color: theme.textSecondary }]}>Ustalona godzina</Text>
-              <Text style={[styles.scheduleValue, { color: theme.text }]}>{settings.doseTime}</Text>
+              <Text style={[styles.scheduleLabel, { color: theme.textSecondary }]}>Ustalone dawki</Text>
+              <Text style={[styles.scheduleValue, { color: theme.text }]}>{settings.doseTimes.join(', ')}</Text>
             </View>
           ) : null}
 

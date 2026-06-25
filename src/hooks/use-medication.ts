@@ -7,6 +7,8 @@ import {
     getSummary,
     markDoseAsTaken,
     markMissedDoses,
+  normalizeDoseTimes,
+  normalizeMedicationSettings,
     type DoseRecord,
     type MedicationSettings,
 } from "@/domain/medication";
@@ -29,15 +31,20 @@ export function useMedication() {
       loadDoseRecords(),
     ]);
     const currentTime = new Date();
-    const nextRecords = storedSettings
-      ? markMissedDoses(storedSettings, storedRecords, currentTime)
+    const normalizedSettings = normalizeMedicationSettings(storedSettings, currentTime);
+    const nextRecords = normalizedSettings
+      ? markMissedDoses(normalizedSettings, storedRecords, currentTime)
       : storedRecords;
+
+    if (normalizedSettings && JSON.stringify(normalizedSettings) !== JSON.stringify(storedSettings)) {
+      await saveMedicationSettings(normalizedSettings);
+    }
 
     if (nextRecords.length !== storedRecords.length) {
       await saveDoseRecords(nextRecords);
     }
 
-    setSettings(storedSettings);
+    setSettings(normalizedSettings);
     setRecords(nextRecords);
     setNow(currentTime);
     setIsLoading(false);
@@ -65,11 +72,11 @@ export function useMedication() {
     return () => clearInterval(timer);
   }, []);
 
-  const saveDoseTime = useCallback(
-    async (doseTime: string) => {
+  const saveDoseTimes = useCallback(
+    async (doseTimes: string[]) => {
       const nextSettings: MedicationSettings = settings
-        ? { ...settings, doseTime }
-        : { ...createDefaultSettings(new Date()), doseTime };
+        ? { ...settings, doseTimes: normalizeDoseTimes(doseTimes) }
+        : { ...createDefaultSettings(new Date()), doseTimes: normalizeDoseTimes(doseTimes) };
 
       await saveMedicationSettings(nextSettings);
       setSettings(nextSettings);
@@ -99,7 +106,7 @@ export function useMedication() {
     status: getCurrentDoseStatus(settings, records, now),
     summary: getSummary(records),
     refresh,
-    saveDoseTime,
+    saveDoseTimes,
     takeDose,
   };
 }
