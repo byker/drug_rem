@@ -36,7 +36,7 @@ export default function HomeScreen() {
       <SafeAreaView style={styles.safeArea} edges={['left', 'right']}>
         <View style={styles.header}>
           <Text style={[styles.eyebrow, { color: theme.textSecondary }]}>Dzisiaj</Text>
-          <Text style={[styles.title, { color: theme.text }]}>Status dawki</Text>
+          <Text style={[styles.title, { color: theme.text }]}>Godziny przyjęcia leku</Text>
         </View>
 
         <View style={[styles.card, { backgroundColor: theme.backgroundElement }]}> 
@@ -48,7 +48,7 @@ export default function HomeScreen() {
 
           {settings ? (
             <View style={[styles.scheduleRow, { borderColor: theme.border }]}> 
-              <Text style={[styles.scheduleLabel, { color: theme.textSecondary }]}>Ustalone dawki</Text>
+              <Text style={[styles.scheduleLabel, { color: theme.textSecondary }]}>Ustalone godziny przyjęcia</Text>
               <Text style={[styles.scheduleValue, { color: theme.text }]}>{settings.doseTimes.join(', ')}</Text>
             </View>
           ) : null}
@@ -97,7 +97,7 @@ function getStatusText(status: ReturnType<typeof useMedication>['status']) {
     case 'unconfigured':
       return 'Przejdź do ustawień i wybierz godzinę codziennej dawki.';
     case 'upcoming':
-      return `Następna dawka jest zaplanowana na ${formatDate(status.scheduledAt)}, ${formatTime(status.scheduledAt)}.`;
+      return `Następna godzina przyjęcia jest zaplanowana na ${formatDate(status.scheduledAt)}, ${formatTime(status.scheduledAt)}.`;
     case 'due':
       return 'Jesteś w godzinnym oknie przyjęcia dawki o czasie.';
     case 'late':
